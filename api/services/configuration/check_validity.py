@@ -1,3 +1,4 @@
+import os
 from typing import Optional, TypedDict
 
 import httpx
@@ -21,6 +22,21 @@ AuthContext = TypedDict(
     {"organization_id": Optional[int], "created_by": Optional[str]},
     total=False,
 )
+
+
+# P-56 (Swiss Voice Platform, ADR-002; CF-316): the provider-key checks of a saved
+# configuration are SYNCHRONOUS network calls made on the event loop (``client.models.list()``
+# and the like, the OpenAI client's default timeout 600 s): on 2026-11-26 a model listing at an
+# OpenAI-compatible provider took 110 s, the loop stopped, P-31's watchdog ended the process and
+# every call with it - twice in six minutes, each time the platform saved a configuration for a
+# publish's checks. ``SVP_PROVIDER_KEY_CHECK=off`` keeps the shape checks (a service present, its
+# address allowed) and makes no provider call: the platform that writes these configurations
+# judges its engines by its own probes (ADR-029). Unset = stock, every key checked at the provider.
+SVP_PROVIDER_KEY_CHECK_ENV = "SVP_PROVIDER_KEY_CHECK"
+
+
+def svp_provider_key_check_off() -> bool:
+    return os.environ.get(SVP_PROVIDER_KEY_CHECK_ENV, "").strip().lower() == "off"
 
 
 class APIKeyStatus(TypedDict):
@@ -132,6 +148,10 @@ class UserConfigurationValidator:
                     )
                 except ValueError as e:
                     return [{"model": service_name, "message": str(e)}]
+
+        # P-56: the shape is checked above; no provider is called
+        if svp_provider_key_check_off():
+            return []
 
         # Speaches doesn't require an API key
         if provider == ServiceProviders.SPEACHES.value:
